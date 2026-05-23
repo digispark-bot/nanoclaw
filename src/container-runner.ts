@@ -435,13 +435,32 @@ async function buildContainerArgs(
   // Host gateway
   args.push(...hostGatewayArgs());
 
-  // User mapping
-  const hostUid = process.getuid?.();
-  const hostGid = process.getgid?.();
-  if (hostUid != null && hostUid !== 0 && hostUid !== 1000) {
-    args.push('--user', `${hostUid}:${hostGid}`);
-    args.push('-e', 'HOME=/home/node');
-  }
+  // ── DreamFactory hardening (ZimaOS deployment) ────────────────
+  // Fixed non-root user — overrides upstream conditional.
+  // The container image's default user is `node` (1000:1000).
+  args.push('--user', '1000:1000');
+  args.push('-e', 'HOME=/home/node');
+
+  // Read-only root filesystem — all writes go through explicit
+  // bind mounts (/workspace, /workspace/agent, /home/node/.claude)
+  // or tmpfs entries below.
+  args.push('--read-only');
+
+  // Drop all Linux capabilities — agent containers need none.
+  args.push('--cap-drop=ALL');
+
+  // Prevent privilege escalation via setuid/setgid binaries.
+  args.push('--security-opt=no-new-privileges');
+
+  // Resource caps — one core, 512 MB. Prevents a runaway agent
+  // from starving HA or the NanoClaw host process on the N150.
+  args.push('--memory=512m');
+  args.push('--cpus=1');
+
+  // Writable scratch areas on a read-only rootfs.
+  args.push('--tmpfs', '/tmp:rw,noexec,nosuid,size=64m');
+  args.push('--tmpfs', '/home/node/.cache:rw,noexec,nosuid,size=32m');
+  // ── end hardening ─────────────────────────────────────────────
 
   // Volume mounts
   for (const mount of mounts) {
